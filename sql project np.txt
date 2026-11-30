@@ -1,0 +1,1263 @@
+mysql> show databases;
++--------------------+
+| Database           |
++--------------------+
+| company            |
+| homehelperdb       |
+| information_schema |
+| mysql              |
+| name               |
+| performance_schema |
+| sys                |
++--------------------+
+7 rows in set (0.01 sec)
+
+mysql> create database SecurityIncidentDB;
+Query OK, 1 row affected (0.02 sec)
+
+mysql> show databases;
++--------------------+
+| Database           |
++--------------------+
+| company            |
+| homehelperdb       |
+| information_schema |
+| mysql              |
+| name               |
+| performance_schema |
+| securityincidentdb |
+| sys                |
++--------------------+
+8 rows in set (0.00 sec)
+
+mysql> use SecurityIncidentDB;
+Database changed
+mysql> CREATE TABLE accounts (
+    ->     account_id INT AUTO_INCREMENT PRIMARY KEY,
+    ->     username VARCHAR(100) NOT NULL UNIQUE,
+    ->     account_type VARCHAR(20) NOT NULL DEFAULT 'STANDARD',
+    ->     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    ->     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ->     CONSTRAINT chk_account_type
+    ->         CHECK (account_type IN ('ADMIN','STANDARD','SECURITY'))
+    -> );
+Query OK, 0 rows affected (0.13 sec)
+
+mysql> CREATE TABLE ip_addresses (
+    ->     ip_id INT AUTO_INCREMENT PRIMARY KEY,
+    ->     source_ip VARCHAR(45) NOT NULL UNIQUE,
+    ->     location VARCHAR(255) NOT NULL DEFAULT 'Unknown',
+    ->     first_seen DATETIME NULL,
+    ->     last_seen DATETIME NULL,
+    ->     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    -> );
+Query OK, 0 rows affected (0.08 sec)
+
+mysql> CREATE TABLE login_events (
+    ->     event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    ->     event_timestamp DATETIME NOT NULL,
+    ->     ip_id INT NOT NULL,
+    ->     username VARCHAR(100) NOT NULL,
+    ->     event_type VARCHAR(20) NOT NULL,
+    ->     reason VARCHAR(255) NOT NULL DEFAULT 'unspecified',
+    ->     classification VARCHAR(40) NOT NULL,
+    ->     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ->     CONSTRAINT fk_event_ip
+    ->         FOREIGN KEY (ip_id) REFERENCES ip_addresses(ip_id),
+    ->     CONSTRAINT chk_event_type
+    ->         CHECK (event_type IN ('login_failed','login_success')),
+    ->     CONSTRAINT chk_event_classification
+    ->         CHECK (classification IN (
+    ->             'SUCCESSFUL_LOGIN',
+    ->             'UNKNOWN_ACCOUNT_ATTEMPT',
+    ->             'FAILED_PASSWORD_ATTEMPT'
+    ->         )),
+    ->     INDEX idx_event_time (event_timestamp),
+    ->     INDEX idx_event_ip_time (ip_id,event_timestamp),
+    ->     INDEX idx_event_username (username),
+    ->     INDEX idx_event_classification (classification)
+    -> );
+Query OK, 0 rows affected (0.08 sec)
+
+mysql> CREATE TABLE incidents (
+    ->     incident_id VARCHAR(20) PRIMARY KEY,
+    ->     first_seen DATETIME NOT NULL,
+    ->     last_seen DATETIME NOT NULL,
+    ->     ip_id INT NOT NULL,
+    ->     incident_type VARCHAR(50) NOT NULL,
+    ->     severity VARCHAR(10) NOT NULL,
+    ->     risk_score TINYINT UNSIGNED NOT NULL,
+    ->     status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+    ->     event_count INT UNSIGNED NOT NULL DEFAULT 0,
+    ->     description TEXT NOT NULL,
+    ->     recommended_action TEXT NOT NULL,
+    ->     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ->     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ->         ON UPDATE CURRENT_TIMESTAMP,
+    ->     CONSTRAINT fk_incident_ip
+    ->         FOREIGN KEY (ip_id) REFERENCES ip_addresses(ip_id),
+    ->     CONSTRAINT chk_incident_type CHECK (incident_type IN (
+    ->         'BRUTE_FORCE',
+    ->         'UNKNOWN_ACCOUNT_ENUMERATION',
+    ->         'MULTI_ACCOUNT_TARGETING',
+    ->         'SUCCESS_AFTER_REPEATED_FAILURES',
+    ->         'LOGIN_BURST'
+    ->     )),
+    ->     CONSTRAINT chk_incident_severity
+    ->         CHECK (severity IN ('CRITICAL','HIGH','MEDIUM','LOW')),
+    ->     CONSTRAINT chk_incident_status
+    ->         CHECK (status IN ('OPEN','INVESTIGATING','RESOLVED')),
+    ->     CONSTRAINT chk_incident_risk CHECK (risk_score BETWEEN 0 AND 100),
+    ->     INDEX idx_incident_severity (severity),
+    ->     INDEX idx_incident_status (status),
+    ->     INDEX idx_incident_type (incident_type)
+    -> );
+Query OK, 0 rows affected (0.06 sec)
+
+mysql> CREATE TABLE incident_events (
+    ->     incident_id VARCHAR(20) NOT NULL,
+    ->     event_id BIGINT NOT NULL,
+    ->     PRIMARY KEY (incident_id,event_id),
+    ->     CONSTRAINT fk_ie_incident FOREIGN KEY (incident_id)
+    ->         REFERENCES incidents(incident_id) ON DELETE CASCADE,
+    ->     CONSTRAINT fk_ie_event FOREIGN KEY (event_id)
+    ->         REFERENCES login_events(event_id) ON DELETE CASCADE
+    -> );
+Query OK, 0 rows affected (0.09 sec)
+
+mysql> CREATE TABLE incident_targets (
+    ->     target_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    ->     incident_id VARCHAR(20) NOT NULL,
+    ->     target_username VARCHAR(100) NOT NULL,
+    ->     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ->     CONSTRAINT fk_target_incident FOREIGN KEY (incident_id)
+    ->         REFERENCES incidents(incident_id) ON DELETE CASCADE,
+    ->     CONSTRAINT uq_incident_target UNIQUE (incident_id,target_username),
+    ->     INDEX idx_target_username (target_username)
+    -> );
+Query OK, 0 rows affected (0.07 sec)
+
+mysql> CREATE TABLE suspicious_ips (
+    ->     suspicious_ip_id INT AUTO_INCREMENT PRIMARY KEY,
+    ->     ip_id INT NOT NULL UNIQUE,
+    ->     risk_level VARCHAR(10) NOT NULL,
+    ->     flag_status VARCHAR(15) NOT NULL DEFAULT 'ACTIVE',
+    ->     reason VARCHAR(1000) NOT NULL,
+    ->     flagged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ->     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ->         ON UPDATE CURRENT_TIMESTAMP,
+    ->     CONSTRAINT fk_suspicious_ip FOREIGN KEY (ip_id)
+    ->         REFERENCES ip_addresses(ip_id),
+    ->     CONSTRAINT chk_suspicious_risk
+    ->         CHECK (risk_level IN ('HIGH','CRITICAL')),
+    ->     CONSTRAINT chk_flag_status
+    ->         CHECK (flag_status IN ('ACTIVE','REVIEWED','CLEARED'))
+    -> );
+Query OK, 0 rows affected (0.06 sec)
+
+mysql> SHOW TABLES;
++------------------------------+
+| Tables_in_securityincidentdb |
++------------------------------+
+| accounts                     |
+| incident_events              |
+| incident_targets             |
+| incidents                    |
+| ip_addresses                 |
+| login_events                 |
+| suspicious_ips               |
++------------------------------+
+7 rows in set (0.03 sec)
+
+mysql> DESCRIBE accounts;
++--------------+--------------+------+-----+-------------------+-------------------+
+| Field        | Type         | Null | Key | Default           | Extra             |
++--------------+--------------+------+-----+-------------------+-------------------+
+| account_id   | int          | NO   | PRI | NULL              | auto_increment    |
+| username     | varchar(100) | NO   | UNI | NULL              |                   |
+| account_type | varchar(20)  | NO   |     | STANDARD          |                   |
+| is_active    | tinyint(1)   | NO   |     | 1                 |                   |
+| created_at   | datetime     | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED |
++--------------+--------------+------+-----+-------------------+-------------------+
+5 rows in set (0.01 sec)
+
+mysql> DESCRIBE ip_addresses;
++------------+--------------+------+-----+-------------------+-------------------+
+| Field      | Type         | Null | Key | Default           | Extra             |
++------------+--------------+------+-----+-------------------+-------------------+
+| ip_id      | int          | NO   | PRI | NULL              | auto_increment    |
+| source_ip  | varchar(45)  | NO   | UNI | NULL              |                   |
+| location   | varchar(255) | NO   |     | Unknown           |                   |
+| first_seen | datetime     | YES  |     | NULL              |                   |
+| last_seen  | datetime     | YES  |     | NULL              |                   |
+| created_at | datetime     | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED |
++------------+--------------+------+-----+-------------------+-------------------+
+6 rows in set (0.00 sec)
+
+mysql> DESCRIBE login_events;
++-----------------+--------------+------+-----+-------------------+-------------------+
+| Field           | Type         | Null | Key | Default           | Extra             |
++-----------------+--------------+------+-----+-------------------+-------------------+
+| event_id        | bigint       | NO   | PRI | NULL              | auto_increment    |
+| event_timestamp | datetime     | NO   | MUL | NULL              |                   |
+| ip_id           | int          | NO   | MUL | NULL              |                   |
+| username        | varchar(100) | NO   | MUL | NULL              |                   |
+| event_type      | varchar(20)  | NO   |     | NULL              |                   |
+| reason          | varchar(255) | NO   |     | unspecified       |                   |
+| classification  | varchar(40)  | NO   | MUL | NULL              |                   |
+| created_at      | datetime     | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED |
++-----------------+--------------+------+-----+-------------------+-------------------+
+8 rows in set (0.00 sec)
+
+mysql> DESCRIBE incidents;
++--------------------+------------------+------+-----+-------------------+-----------------------------------------------+
+| Field              | Type             | Null | Key | Default           | Extra                                         |
++--------------------+------------------+------+-----+-------------------+-----------------------------------------------+
+| incident_id        | varchar(20)      | NO   | PRI | NULL              |                                               |
+| first_seen         | datetime         | NO   |     | NULL              |                                               |
+| last_seen          | datetime         | NO   |     | NULL              |                                               |
+| ip_id              | int              | NO   | MUL | NULL              |                                               |
+| incident_type      | varchar(50)      | NO   | MUL | NULL              |                                               |
+| severity           | varchar(10)      | NO   | MUL | NULL              |                                               |
+| risk_score         | tinyint unsigned | NO   |     | NULL              |                                               |
+| status             | varchar(20)      | NO   | MUL | OPEN              |                                               |
+| event_count        | int unsigned     | NO   |     | 0                 |                                               |
+| description        | text             | NO   |     | NULL              |                                               |
+| recommended_action | text             | NO   |     | NULL              |                                               |
+| created_at         | datetime         | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED                             |
+| updated_at         | datetime         | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED on update CURRENT_TIMESTAMP |
++--------------------+------------------+------+-----+-------------------+-----------------------------------------------+
+13 rows in set (0.00 sec)
+
+mysql> DESCRIBE incident_events;
++-------------+-------------+------+-----+---------+-------+
+| Field       | Type        | Null | Key | Default | Extra |
++-------------+-------------+------+-----+---------+-------+
+| incident_id | varchar(20) | NO   | PRI | NULL    |       |
+| event_id    | bigint      | NO   | PRI | NULL    |       |
++-------------+-------------+------+-----+---------+-------+
+2 rows in set (0.00 sec)
+
+mysql> DESCRIBE incident_targets;
++-----------------+--------------+------+-----+-------------------+-------------------+
+| Field           | Type         | Null | Key | Default           | Extra             |
++-----------------+--------------+------+-----+-------------------+-------------------+
+| target_id       | bigint       | NO   | PRI | NULL              | auto_increment    |
+| incident_id     | varchar(20)  | NO   | MUL | NULL              |                   |
+| target_username | varchar(100) | NO   | MUL | NULL              |                   |
+| created_at      | datetime     | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED |
++-----------------+--------------+------+-----+-------------------+-------------------+
+4 rows in set (0.00 sec)
+
+mysql> DESCRIBE suspicious_ips;
++------------------+---------------+------+-----+-------------------+-----------------------------------------------+
+| Field            | Type          | Null | Key | Default           | Extra                                         |
++------------------+---------------+------+-----+-------------------+-----------------------------------------------+
+| suspicious_ip_id | int           | NO   | PRI | NULL              | auto_increment                                |
+| ip_id            | int           | NO   | UNI | NULL              |                                               |
+| risk_level       | varchar(10)   | NO   |     | NULL              |                                               |
+| flag_status      | varchar(15)   | NO   |     | ACTIVE            |                                               |
+| reason           | varchar(1000) | NO   |     | NULL              |                                               |
+| flagged_at       | datetime      | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED                             |
+| updated_at       | datetime      | NO   |     | CURRENT_TIMESTAMP | DEFAULT_GENERATED on update CURRENT_TIMESTAMP |
++------------------+---------------+------+-----+-------------------+-----------------------------------------------+
+7 rows in set (0.01 sec)
+
+mysql> SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME,
+    ->        REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+    -> FROM information_schema.KEY_COLUMN_USAGE
+    -> WHERE TABLE_SCHEMA = 'SecurityIncidentDB'
+    ->   AND REFERENCED_TABLE_NAME IS NOT NULL
+    -> ORDER BY TABLE_NAME, COLUMN_NAME;
++------------------+-------------+--------------------+-----------------------+------------------------+
+| TABLE_NAME       | COLUMN_NAME | CONSTRAINT_NAME    | REFERENCED_TABLE_NAME | REFERENCED_COLUMN_NAME |
++------------------+-------------+--------------------+-----------------------+------------------------+
+| incident_events  | event_id    | fk_ie_event        | login_events          | event_id               |
+| incident_events  | incident_id | fk_ie_incident     | incidents             | incident_id            |
+| incident_targets | incident_id | fk_target_incident | incidents             | incident_id            |
+| incidents        | ip_id       | fk_incident_ip     | ip_addresses          | ip_id                  |
+| login_events     | ip_id       | fk_event_ip        | ip_addresses          | ip_id                  |
+| suspicious_ips   | ip_id       | fk_suspicious_ip   | ip_addresses          | ip_id                  |
++------------------+-------------+--------------------+-----------------------+------------------------+
+6 rows in set (0.01 sec)
+
+mysql> INSERT INTO accounts (username,account_type) VALUES
+    -> ('admin','ADMIN'),
+    -> ('hr_manager','STANDARD'),
+    -> ('employee01','STANDARD'),
+    -> ('security_team','SECURITY'),
+    -> ('finance_user','STANDARD');
+Query OK, 5 rows affected (0.01 sec)
+Records: 5  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO ip_addresses (source_ip,location) VALUES
+    -> ('192.0.2.10','Example office network (test data)'),
+    -> ('192.0.2.20','Example remote network (test data)'),
+    -> ('198.51.100.24','Unmapped test address'),
+    -> ('203.0.113.45','Unmapped test address'),
+    -> ('192.0.2.77','Unmapped test address');
+Query OK, 5 rows affected (0.01 sec)
+Records: 5  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:00',ip_id,'admin','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:03',ip_id,'admin','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:06',ip_id,'hr_manager','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:09',ip_id,'administrator','login_failed',
+    ->        'unknown user','UNKNOWN_ACCOUNT_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:12',ip_id,'root','login_failed',
+    ->        'unknown user','UNKNOWN_ACCOUNT_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:15',ip_id,'superuser','login_failed',
+    ->        'unknown user','UNKNOWN_ACCOUNT_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT '2026-11-30 09:00:24',ip_id,'admin','login_success',
+    ->        'none','SUCCESSFUL_LOGIN'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incidents
+    -> (incident_id,first_seen,last_seen,ip_id,incident_type,severity,
+    ->  risk_score,status,event_count,description,recommended_action)
+    -> SELECT 'INC-000001','2026-11-30 09:00:00','2026-11-30 09:00:24',
+    ->        ip_id,'SUCCESS_AFTER_REPEATED_FAILURES','CRITICAL',95,'OPEN',7,
+    ->        'A successful login occurred after repeated failures from the same IP.',
+    ->        'Review the session, verify the user, and revoke access if compromise is confirmed.'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incidents
+    -> (incident_id,first_seen,last_seen,ip_id,incident_type,severity,
+    ->  risk_score,status,event_count,description,recommended_action)
+    -> SELECT 'INC-000002','2026-11-30 09:00:09','2026-11-30 09:00:15',
+    ->        ip_id,'UNKNOWN_ACCOUNT_ENUMERATION','HIGH',75,'OPEN',3,
+    ->        'Multiple attempts used usernames not present in the registered accounts.',
+    ->        'Review username discovery attempts and monitor the source IP.'
+    -> FROM ip_addresses WHERE source_ip='198.51.100.24';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incident_events (incident_id,event_id)
+    -> SELECT 'INC-000001',event_id
+    -> FROM login_events
+    -> WHERE ip_id=(SELECT ip_id FROM ip_addresses
+    ->              WHERE source_ip='198.51.100.24');
+Query OK, 7 rows affected (0.01 sec)
+Records: 7  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incident_events (incident_id,event_id)
+    -> SELECT 'INC-000002',event_id
+    -> FROM login_events
+    -> WHERE username IN ('administrator','root','superuser')
+    ->   AND ip_id=(SELECT ip_id FROM ip_addresses
+    ->              WHERE source_ip='198.51.100.24');
+Query OK, 3 rows affected (0.01 sec)
+Records: 3  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incident_targets (incident_id,target_username) VALUES
+    -> ('INC-000001','admin'),
+    -> ('INC-000001','hr_manager'),
+    -> ('INC-000001','administrator'),
+    -> ('INC-000001','root'),
+    -> ('INC-000001','superuser'),
+    -> ('INC-000002','administrator'),
+    -> ('INC-000002','root'),
+    -> ('INC-000002','superuser');
+Query OK, 8 rows affected (0.01 sec)
+Records: 8  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO accounts (username,account_type)
+    -> VALUES ('audit_user','STANDARD');
+Query OK, 1 row affected (0.01 sec)
+
+mysql> INSERT INTO ip_addresses (source_ip,location)
+    -> VALUES ('192.0.2.88','New test network location');
+Query OK, 1 row affected (0.01 sec)
+
+mysql>
+mysql> -- Operation 3: Record a failed login event.
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT NOW(),ip_id,'admin','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='192.0.2.88';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT NOW(),ip_id,'unknown_user','login_failed',
+    ->        'unknown user','UNKNOWN_ACCOUNT_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='192.0.2.88';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incidents
+    -> (incident_id,first_seen,last_seen,ip_id,incident_type,severity,
+    ->  risk_score,status,event_count,description,recommended_action)
+    -> SELECT 'INC-000003',NOW(),NOW(),ip_id,'BRUTE_FORCE','HIGH',85,'OPEN',10,
+    ->        'Repeated password failures detected from one source IP.',
+    ->        'Temporarily block or rate-limit the source and review authentication logs.'
+    -> FROM ip_addresses WHERE source_ip='192.0.2.88';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incident_events (incident_id,event_id)
+    -> SELECT 'INC-000003',event_id
+    -> FROM login_events
+    -> WHERE ip_id=(SELECT ip_id FROM ip_addresses
+    ->              WHERE source_ip='192.0.2.88');
+Query OK, 2 rows affected (0.01 sec)
+Records: 2  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incident_targets (incident_id,target_username)
+    -> VALUES ('INC-000003','admin'),('INC-000003','unknown_user');
+Query OK, 2 rows affected (0.01 sec)
+Records: 2  Duplicates: 0  Warnings: 0
+
+mysql> UPDATE incidents
+    -> SET status='INVESTIGATING'
+    -> WHERE incident_id='INC-000003';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql> UPDATE incidents
+    -> SET status='RESOLVED'
+    -> WHERE incident_id='INC-000003';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql> UPDATE ip_addresses
+    -> SET location='Updated test network mapping'
+    -> WHERE source_ip='192.0.2.88';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql> UPDATE accounts
+    -> SET is_active=FALSE
+    -> WHERE username='audit_user';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql> DELETE FROM accounts
+    -> WHERE username='audit_user';
+Query OK, 1 row affected (0.01 sec)
+
+mysql> SELECT * FROM accounts;
++------------+---------------+--------------+-----------+---------------------+
+| account_id | username      | account_type | is_active | created_at          |
++------------+---------------+--------------+-----------+---------------------+
+|          1 | admin         | ADMIN        |         1 | 2026-11-30 15:49:20 |
+|          2 | hr_manager    | STANDARD     |         1 | 2026-11-30 15:49:20 |
+|          3 | employee01    | STANDARD     |         1 | 2026-11-30 15:49:20 |
+|          4 | security_team | SECURITY     |         1 | 2026-11-30 15:49:20 |
+|          5 | finance_user  | STANDARD     |         1 | 2026-11-30 15:49:20 |
++------------+---------------+--------------+-----------+---------------------+
+5 rows in set (0.00 sec)
+
+mysql> SELECT * FROM accounts WHERE is_active=TRUE;
++------------+---------------+--------------+-----------+---------------------+
+| account_id | username      | account_type | is_active | created_at          |
++------------+---------------+--------------+-----------+---------------------+
+|          1 | admin         | ADMIN        |         1 | 2026-11-30 15:49:20 |
+|          2 | hr_manager    | STANDARD     |         1 | 2026-11-30 15:49:20 |
+|          3 | employee01    | STANDARD     |         1 | 2026-11-30 15:49:20 |
+|          4 | security_team | SECURITY     |         1 | 2026-11-30 15:49:20 |
+|          5 | finance_user  | STANDARD     |         1 | 2026-11-30 15:49:20 |
++------------+---------------+--------------+-----------+---------------------+
+5 rows in set (0.00 sec)
+
+mysql> SELECT * FROM ip_addresses;
++-------+---------------+------------------------------------+------------+-----------+---------------------+
+| ip_id | source_ip     | location                           | first_seen | last_seen | created_at          |
++-------+---------------+------------------------------------+------------+-----------+---------------------+
+|     1 | 192.0.2.10    | Example office network (test data) | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     2 | 192.0.2.20    | Example remote network (test data) | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     3 | 198.51.100.24 | Unmapped test address              | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     4 | 203.0.113.45  | Unmapped test address              | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     5 | 192.0.2.77    | Unmapped test address              | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     6 | 192.0.2.88    | Updated test network mapping       | NULL       | NULL      | 2026-11-30 15:52:14 |
++-------+---------------+------------------------------------+------------+-----------+---------------------+
+6 rows in set (0.00 sec)
+
+mysql> SELECT e.*
+    -> FROM login_events e
+    -> JOIN ip_addresses ip ON e.ip_id=ip.ip_id
+    -> WHERE ip.source_ip='198.51.100.24';
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+| event_id | event_timestamp     | ip_id | username      | event_type    | reason           | classification          | created_at          |
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+|        1 | 2026-11-30 09:00:00 |     3 | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:43 |
+|        2 | 2026-11-30 09:00:03 |     3 | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:54 |
+|        3 | 2026-11-30 09:00:06 |     3 | hr_manager    | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:50:04 |
+|        4 | 2026-11-30 09:00:09 |     3 | administrator | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:20 |
+|        5 | 2026-11-30 09:00:12 |     3 | root          | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:28 |
+|        6 | 2026-11-30 09:00:15 |     3 | superuser     | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:37 |
+|        7 | 2026-11-30 09:00:24 |     3 | admin         | login_success | none             | SUCCESSFUL_LOGIN        | 2026-11-30 15:50:51 |
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+7 rows in set (0.00 sec)
+
+mysql> SELECT * FROM login_events
+    -> WHERE event_type='login_failed';
++----------+---------------------+-------+---------------+--------------+------------------+-------------------------+---------------------+
+| event_id | event_timestamp     | ip_id | username      | event_type   | reason           | classification          | created_at          |
++----------+---------------------+-------+---------------+--------------+------------------+-------------------------+---------------------+
+|        1 | 2026-11-30 09:00:00 |     3 | admin         | login_failed | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:43 |
+|        2 | 2026-11-30 09:00:03 |     3 | admin         | login_failed | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:54 |
+|        3 | 2026-11-30 09:00:06 |     3 | hr_manager    | login_failed | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:50:04 |
+|        4 | 2026-11-30 09:00:09 |     3 | administrator | login_failed | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:20 |
+|        5 | 2026-11-30 09:00:12 |     3 | root          | login_failed | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:28 |
+|        6 | 2026-11-30 09:00:15 |     3 | superuser     | login_failed | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:37 |
+|        8 | 2026-11-30 15:52:14 |     6 | admin         | login_failed | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:52:14 |
+|        9 | 2026-11-30 15:52:34 |     6 | unknown_user  | login_failed | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:52:34 |
++----------+---------------------+-------+---------------+--------------+------------------+-------------------------+---------------------+
+8 rows in set (0.00 sec)
+
+mysql> SELECT * FROM login_events
+    -> WHERE classification='SUCCESSFUL_LOGIN';
++----------+---------------------+-------+----------+---------------+--------+------------------+---------------------+
+| event_id | event_timestamp     | ip_id | username | event_type    | reason | classification   | created_at          |
++----------+---------------------+-------+----------+---------------+--------+------------------+---------------------+
+|        7 | 2026-11-30 09:00:24 |     3 | admin    | login_success | none   | SUCCESSFUL_LOGIN | 2026-11-30 15:50:51 |
++----------+---------------------+-------+----------+---------------+--------+------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT * FROM login_events
+    -> WHERE classification='UNKNOWN_ACCOUNT_ATTEMPT';
++----------+---------------------+-------+---------------+--------------+--------------+-------------------------+---------------------+
+| event_id | event_timestamp     | ip_id | username      | event_type   | reason       | classification          | created_at          |
++----------+---------------------+-------+---------------+--------------+--------------+-------------------------+---------------------+
+|        4 | 2026-11-30 09:00:09 |     3 | administrator | login_failed | unknown user | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:20 |
+|        5 | 2026-11-30 09:00:12 |     3 | root          | login_failed | unknown user | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:28 |
+|        6 | 2026-11-30 09:00:15 |     3 | superuser     | login_failed | unknown user | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:37 |
+|        9 | 2026-11-30 15:52:34 |     6 | unknown_user  | login_failed | unknown user | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:52:34 |
++----------+---------------------+-------+---------------+--------------+--------------+-------------------------+---------------------+
+4 rows in set (0.00 sec)
+
+mysql> SELECT * FROM login_events
+    -> WHERE event_timestamp BETWEEN '2026-11-30 09:00:00'
+    ->                            AND '2026-11-30 10:00:00';
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+| event_id | event_timestamp     | ip_id | username      | event_type    | reason           | classification          | created_at          |
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+|        1 | 2026-11-30 09:00:00 |     3 | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:43 |
+|        2 | 2026-11-30 09:00:03 |     3 | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:49:54 |
+|        3 | 2026-11-30 09:00:06 |     3 | hr_manager    | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT | 2026-11-30 15:50:04 |
+|        4 | 2026-11-30 09:00:09 |     3 | administrator | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:20 |
+|        5 | 2026-11-30 09:00:12 |     3 | root          | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:28 |
+|        6 | 2026-11-30 09:00:15 |     3 | superuser     | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT | 2026-11-30 15:50:37 |
+|        7 | 2026-11-30 09:00:24 |     3 | admin         | login_success | none             | SUCCESSFUL_LOGIN        | 2026-11-30 15:50:51 |
++----------+---------------------+-------+---------------+---------------+------------------+-------------------------+---------------------+
+7 rows in set (0.00 sec)
+
+mysql> SELECT * FROM incidents
+    -> WHERE severity IN ('HIGH','CRITICAL')
+    -> ORDER BY risk_score DESC;
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status   | event_count | description                                                              | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN     |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 |     6 | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs.         | 2026-11-30 15:52:48 | 2026-11-30 15:53:25 |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 |     3 | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN     |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      | 2026-11-30 15:51:19 | 2026-11-30 15:51:19 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+3 rows in set (0.00 sec)
+
+mysql> SELECT * FROM incidents
+    -> WHERE status='OPEN';
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status | event_count | description                                                              | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN   |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 |     3 | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN   |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      | 2026-11-30 15:51:19 | 2026-11-30 15:51:19 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+2 rows in set (0.00 sec)
+
+mysql> SELECT * FROM incidents
+    -> WHERE risk_score BETWEEN 70 AND 100;
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status   | event_count | description                                                              | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN     |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 |     3 | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN     |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      | 2026-11-30 15:51:19 | 2026-11-30 15:51:19 |
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 |     6 | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs.         | 2026-11-30 15:52:48 | 2026-11-30 15:53:25 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+3 rows in set (0.00 sec)
+
+mysql> SELECT * FROM incidents
+    -> WHERE incident_type LIKE '%ACCOUNT%';
++-------------+---------------------+---------------------+-------+-----------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+---------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type               | severity | risk_score | status | event_count | description                                                              | recommended_action                                            | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+-----------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+---------------------------------------------------------------+---------------------+---------------------+
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 |     3 | UNKNOWN_ACCOUNT_ENUMERATION | HIGH     |         75 | OPEN   |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP. | 2026-11-30 15:51:19 | 2026-11-30 15:51:19 |
++-------------+---------------------+---------------------+-------+-----------------------------+----------+------------+--------+-------------+--------------------------------------------------------------------------+---------------------------------------------------------------+---------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT classification,COUNT(*) AS total_events
+    -> FROM login_events
+    -> GROUP BY classification;
++-------------------------+--------------+
+| classification          | total_events |
++-------------------------+--------------+
+| FAILED_PASSWORD_ATTEMPT |            4 |
+| SUCCESSFUL_LOGIN        |            1 |
+| UNKNOWN_ACCOUNT_ATTEMPT |            4 |
++-------------------------+--------------+
+3 rows in set (0.01 sec)
+
+mysql> SELECT severity,COUNT(*) AS total_incidents
+    -> FROM incidents
+    -> GROUP BY severity;
++----------+-----------------+
+| severity | total_incidents |
++----------+-----------------+
+| CRITICAL |               1 |
+| HIGH     |               2 |
++----------+-----------------+
+2 rows in set (0.00 sec)
+
+mysql> SELECT ip_id,COUNT(*) AS event_count
+    -> FROM login_events
+    -> GROUP BY ip_id
+    -> ORDER BY event_count DESC;
++-------+-------------+
+| ip_id | event_count |
++-------+-------------+
+|     3 |           7 |
+|     6 |           2 |
++-------+-------------+
+2 rows in set (0.00 sec)
+
+mysql> SELECT e.event_id,e.event_timestamp,ip.source_ip,ip.location,
+    ->        e.username,e.event_type,e.classification
+    -> FROM login_events e
+    -> INNER JOIN ip_addresses ip ON e.ip_id=ip.ip_id;
++----------+---------------------+---------------+------------------------------+---------------+---------------+-------------------------+
+| event_id | event_timestamp     | source_ip     | location                     | username      | event_type    | classification          |
++----------+---------------------+---------------+------------------------------+---------------+---------------+-------------------------+
+|        1 | 2026-11-30 09:00:00 | 198.51.100.24 | Unmapped test address        | admin         | login_failed  | FAILED_PASSWORD_ATTEMPT |
+|        2 | 2026-11-30 09:00:03 | 198.51.100.24 | Unmapped test address        | admin         | login_failed  | FAILED_PASSWORD_ATTEMPT |
+|        3 | 2026-11-30 09:00:06 | 198.51.100.24 | Unmapped test address        | hr_manager    | login_failed  | FAILED_PASSWORD_ATTEMPT |
+|        4 | 2026-11-30 09:00:09 | 198.51.100.24 | Unmapped test address        | administrator | login_failed  | UNKNOWN_ACCOUNT_ATTEMPT |
+|        5 | 2026-11-30 09:00:12 | 198.51.100.24 | Unmapped test address        | root          | login_failed  | UNKNOWN_ACCOUNT_ATTEMPT |
+|        6 | 2026-11-30 09:00:15 | 198.51.100.24 | Unmapped test address        | superuser     | login_failed  | UNKNOWN_ACCOUNT_ATTEMPT |
+|        7 | 2026-11-30 09:00:24 | 198.51.100.24 | Unmapped test address        | admin         | login_success | SUCCESSFUL_LOGIN        |
+|        8 | 2026-11-30 15:52:14 | 192.0.2.88    | Updated test network mapping | admin         | login_failed  | FAILED_PASSWORD_ATTEMPT |
+|        9 | 2026-11-30 15:52:34 | 192.0.2.88    | Updated test network mapping | unknown_user  | login_failed  | UNKNOWN_ACCOUNT_ATTEMPT |
++----------+---------------------+---------------+------------------------------+---------------+---------------+-------------------------+
+9 rows in set (0.00 sec)
+
+mysql> SELECT i.incident_id,i.incident_type,i.severity,i.risk_score,
+    ->        i.status,ip.source_ip,ip.location
+    -> FROM incidents i
+    -> INNER JOIN ip_addresses ip ON i.ip_id=ip.ip_id;
++-------------+---------------------------------+----------+------------+----------+---------------+------------------------------+
+| incident_id | incident_type                   | severity | risk_score | status   | source_ip     | location                     |
++-------------+---------------------------------+----------+------------+----------+---------------+------------------------------+
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN     | 198.51.100.24 | Unmapped test address        |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN     | 198.51.100.24 | Unmapped test address        |
+| INC-000003  | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED | 192.0.2.88    | Updated test network mapping |
++-------------+---------------------------------+----------+------------+----------+---------------+------------------------------+
+3 rows in set (0.00 sec)
+
+mysql> SELECT i.incident_id,i.incident_type,t.target_username
+    -> FROM incidents i
+    -> INNER JOIN incident_targets t ON i.incident_id=t.incident_id;
++-------------+---------------------------------+-----------------+
+| incident_id | incident_type                   | target_username |
++-------------+---------------------------------+-----------------+
+| INC-000003  | BRUTE_FORCE                     | admin           |
+| INC-000003  | BRUTE_FORCE                     | unknown_user    |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | admin           |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | administrator   |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | hr_manager      |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | root            |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | superuser       |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     | administrator   |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     | root            |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     | superuser       |
++-------------+---------------------------------+-----------------+
+10 rows in set (0.00 sec)
+
+mysql> SELECT i.incident_id,i.incident_type,e.event_id,e.event_timestamp,
+    ->        e.username,e.classification
+    -> FROM incidents i
+    -> INNER JOIN incident_events ie ON i.incident_id=ie.incident_id
+    -> INNER JOIN login_events e ON ie.event_id=e.event_id;
++-------------+---------------------------------+----------+---------------------+---------------+-------------------------+
+| incident_id | incident_type                   | event_id | event_timestamp     | username      | classification          |
++-------------+---------------------------------+----------+---------------------+---------------+-------------------------+
+| INC-000003  | BRUTE_FORCE                     |        8 | 2026-11-30 15:52:14 | admin         | FAILED_PASSWORD_ATTEMPT |
+| INC-000003  | BRUTE_FORCE                     |        9 | 2026-11-30 15:52:34 | unknown_user  | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        1 | 2026-11-30 09:00:00 | admin         | FAILED_PASSWORD_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        2 | 2026-11-30 09:00:03 | admin         | FAILED_PASSWORD_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        3 | 2026-11-30 09:00:06 | hr_manager    | FAILED_PASSWORD_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        4 | 2026-11-30 09:00:09 | administrator | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        5 | 2026-11-30 09:00:12 | root          | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        6 | 2026-11-30 09:00:15 | superuser     | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES |        7 | 2026-11-30 09:00:24 | admin         | SUCCESSFUL_LOGIN        |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     |        4 | 2026-11-30 09:00:09 | administrator | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     |        5 | 2026-11-30 09:00:12 | root          | UNKNOWN_ACCOUNT_ATTEMPT |
+| INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     |        6 | 2026-11-30 09:00:15 | superuser     | UNKNOWN_ACCOUNT_ATTEMPT |
++-------------+---------------------------------+----------+---------------------+---------------+-------------------------+
+12 rows in set (0.00 sec)
+
+mysql> SELECT ip.source_ip,ip.location,i.incident_id,i.incident_type,i.severity
+    -> FROM ip_addresses ip
+    -> LEFT JOIN incidents i ON ip.ip_id=i.ip_id;
++---------------+------------------------------------+-------------+---------------------------------+----------+
+| source_ip     | location                           | incident_id | incident_type                   | severity |
++---------------+------------------------------------+-------------+---------------------------------+----------+
+| 192.0.2.10    | Example office network (test data) | NULL        | NULL                            | NULL     |
+| 192.0.2.20    | Example remote network (test data) | NULL        | NULL                            | NULL     |
+| 198.51.100.24 | Unmapped test address              | INC-000002  | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |
+| 198.51.100.24 | Unmapped test address              | INC-000001  | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |
+| 203.0.113.45  | Unmapped test address              | NULL        | NULL                            | NULL     |
+| 192.0.2.77    | Unmapped test address              | NULL        | NULL                            | NULL     |
+| 192.0.2.88    | Updated test network mapping       | INC-000003  | BRUTE_FORCE                     | HIGH     |
++---------------+------------------------------------+-------------+---------------------------------+----------+
+7 rows in set (0.00 sec)
+
+mysql> SELECT ip.ip_id,ip.source_ip,ip.location
+    -> FROM ip_addresses ip
+    -> LEFT JOIN incidents i ON ip.ip_id=i.ip_id
+    -> WHERE i.incident_id IS NULL;
++-------+--------------+------------------------------------+
+| ip_id | source_ip    | location                           |
++-------+--------------+------------------------------------+
+|     1 | 192.0.2.10   | Example office network (test data) |
+|     2 | 192.0.2.20   | Example remote network (test data) |
+|     4 | 203.0.113.45 | Unmapped test address              |
+|     5 | 192.0.2.77   | Unmapped test address              |
++-------+--------------+------------------------------------+
+4 rows in set (0.00 sec)
+
+mysql> SELECT ip.source_ip,ip.location,s.risk_level,s.flag_status,s.reason
+    -> FROM suspicious_ips s
+    -> JOIN ip_addresses ip ON s.ip_id=ip.ip_id;
+Empty set (0.00 sec)
+
+mysql> SELECT *
+    -> FROM incidents
+    -> WHERE risk_score>(SELECT AVG(risk_score) FROM incidents);
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status | event_count | description                                                           | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN   |           7 | A successful login occurred after repeated failures from the same IP. | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT *
+    -> FROM ip_addresses
+    -> WHERE ip_id IN (SELECT ip_id FROM incidents);
++-------+---------------+------------------------------+------------+-----------+---------------------+
+| ip_id | source_ip     | location                     | first_seen | last_seen | created_at          |
++-------+---------------+------------------------------+------------+-----------+---------------------+
+|     3 | 198.51.100.24 | Unmapped test address        | NULL       | NULL      | 2026-11-30 15:49:33 |
+|     6 | 192.0.2.88    | Updated test network mapping | NULL       | NULL      | 2026-11-30 15:52:14 |
++-------+---------------+------------------------------+------------+-----------+---------------------+
+2 rows in set (0.01 sec)
+
+mysql> SELECT *
+    -> FROM incidents
+    -> WHERE risk_score=(SELECT MAX(risk_score) FROM incidents);
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status | event_count | description                                                           | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN   |           7 | A successful login occurred after repeated failures from the same IP. | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+--------+-------------+-----------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT username
+    -> FROM accounts
+    -> WHERE username NOT IN (SELECT DISTINCT username FROM login_events);
++---------------+
+| username      |
++---------------+
+| employee01    |
+| finance_user  |
+| security_team |
++---------------+
+3 rows in set (0.00 sec)
+
+mysql> SELECT *
+    -> FROM incidents
+    -> WHERE incident_id IN (
+    ->     SELECT incident_id
+    ->     FROM incident_targets
+    ->     GROUP BY incident_id
+    ->     HAVING COUNT(*)>1
+    -> );
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| incident_id | first_seen          | last_seen           | ip_id | incident_type                   | severity | risk_score | status   | event_count | description                                                              | recommended_action                                                                 | created_at          | updated_at          |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 |     3 | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN     |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. | 2026-11-30 15:51:07 | 2026-11-30 15:51:07 |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 |     3 | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN     |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      | 2026-11-30 15:51:19 | 2026-11-30 15:51:19 |
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 |     6 | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs.         | 2026-11-30 15:52:48 | 2026-11-30 15:53:25 |
++-------------+---------------------+---------------------+-------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+---------------------+---------------------+
+3 rows in set (0.01 sec)
+
+mysql> CREATE OR REPLACE VIEW Incident_Dashboard_View AS
+    -> SELECT i.incident_id,i.first_seen,i.last_seen,ip.source_ip,ip.location,
+    ->        i.incident_type,i.severity,i.risk_score,i.status,i.event_count,
+    ->        i.description,i.recommended_action
+    -> FROM incidents i
+    -> JOIN ip_addresses ip ON i.ip_id=ip.ip_id;
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> CREATE OR REPLACE VIEW Event_Activity_View AS
+    -> SELECT e.event_id,e.event_timestamp,ip.source_ip,ip.location,
+    ->        e.username,e.event_type,e.reason,e.classification
+    -> FROM login_events e
+    -> JOIN ip_addresses ip ON e.ip_id=ip.ip_id;
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> CREATE OR REPLACE VIEW Active_Suspicious_IP_View AS
+    -> SELECT ip.source_ip,ip.location,s.risk_level,s.flag_status,
+    ->        s.reason,s.flagged_at
+    -> FROM suspicious_ips s
+    -> JOIN ip_addresses ip ON s.ip_id=ip.ip_id
+    -> WHERE s.flag_status='ACTIVE';
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> SELECT * FROM Incident_Dashboard_View;
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+| incident_id | first_seen          | last_seen           | source_ip     | location                     | incident_type                   | severity | risk_score | status   | event_count | description                                                              | recommended_action                                                                 |
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 | 198.51.100.24 | Unmapped test address        | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | OPEN     |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 | 198.51.100.24 | Unmapped test address        | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN     |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      |
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 | 192.0.2.88    | Updated test network mapping | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs.         |
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+3 rows in set (0.01 sec)
+
+mysql> SELECT * FROM Event_Activity_View;
++----------+---------------------+---------------+------------------------------+---------------+---------------+------------------+-------------------------+
+| event_id | event_timestamp     | source_ip     | location                     | username      | event_type    | reason           | classification          |
++----------+---------------------+---------------+------------------------------+---------------+---------------+------------------+-------------------------+
+|        1 | 2026-11-30 09:00:00 | 198.51.100.24 | Unmapped test address        | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT |
+|        2 | 2026-11-30 09:00:03 | 198.51.100.24 | Unmapped test address        | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT |
+|        3 | 2026-11-30 09:00:06 | 198.51.100.24 | Unmapped test address        | hr_manager    | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT |
+|        4 | 2026-11-30 09:00:09 | 198.51.100.24 | Unmapped test address        | administrator | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT |
+|        5 | 2026-11-30 09:00:12 | 198.51.100.24 | Unmapped test address        | root          | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT |
+|        6 | 2026-11-30 09:00:15 | 198.51.100.24 | Unmapped test address        | superuser     | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT |
+|        7 | 2026-11-30 09:00:24 | 198.51.100.24 | Unmapped test address        | admin         | login_success | none             | SUCCESSFUL_LOGIN        |
+|        8 | 2026-11-30 15:52:14 | 192.0.2.88    | Updated test network mapping | admin         | login_failed  | invalid password | FAILED_PASSWORD_ATTEMPT |
+|        9 | 2026-11-30 15:52:34 | 192.0.2.88    | Updated test network mapping | unknown_user  | login_failed  | unknown user     | UNKNOWN_ACCOUNT_ATTEMPT |
++----------+---------------------+---------------+------------------------------+---------------+---------------+------------------+-------------------------+
+9 rows in set (0.00 sec)
+
+mysql> SELECT * FROM Active_Suspicious_IP_View;
+Empty set (0.00 sec)
+
+mysql> DROP PROCEDURE IF EXISTS GetIncidentsBySeverity;
+Query OK, 0 rows affected, 1 warning (0.03 sec)
+
+mysql> DROP PROCEDURE IF EXISTS GetTotalIncidentCount;
+Query OK, 0 rows affected, 1 warning (0.00 sec)
+
+mysql> DROP PROCEDURE IF EXISTS UpdateIncidentStatus;
+Query OK, 0 rows affected, 1 warning (0.00 sec)
+
+mysql> DELIMITER //
+mysql> CREATE PROCEDURE GetIncidentsBySeverity(IN p_severity VARCHAR(10))
+    -> BEGIN
+    ->     SELECT *
+    ->     FROM Incident_Dashboard_View
+    ->     WHERE severity=UPPER(p_severity)
+    ->     ORDER BY risk_score DESC;
+    -> END //
+Query OK, 0 rows affected (0.01 sec)
+
+mysql> CREATE PROCEDURE GetTotalIncidentCount(OUT p_total INT)
+    -> BEGIN
+    ->     SELECT COUNT(*) INTO p_total
+    ->     FROM incidents;
+    -> END //
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> CREATE PROCEDURE UpdateIncidentStatus(
+    ->     IN p_incident_id VARCHAR(20),
+    ->     INOUT p_status VARCHAR(20)
+    -> )
+    -> BEGIN
+    ->     UPDATE incidents
+    ->     SET status=UPPER(p_status)
+    ->     WHERE incident_id=p_incident_id;
+    ->
+    ->     SELECT status INTO p_status
+    ->     FROM incidents
+    ->     WHERE incident_id=p_incident_id;
+    -> END //
+Query OK, 0 rows affected (0.02 sec)
+
+mysql>
+mysql> DELIMITER ;
+mysql> CALL GetIncidentsBySeverity('HIGH');
++-------------+---------------------+---------------------+---------------+------------------------------+-----------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+----------------------------------------------------------------------------+
+| incident_id | first_seen          | last_seen           | source_ip     | location                     | incident_type               | severity | risk_score | status   | event_count | description                                                              | recommended_action                                                         |
++-------------+---------------------+---------------------+---------------+------------------------------+-----------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+----------------------------------------------------------------------------+
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 | 192.0.2.88    | Updated test network mapping | BRUTE_FORCE                 | HIGH     |         85 | RESOLVED |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs. |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 | 198.51.100.24 | Unmapped test address        | UNKNOWN_ACCOUNT_ENUMERATION | HIGH     |         75 | OPEN     |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.              |
++-------------+---------------------+---------------------+---------------+------------------------------+-----------------------------+----------+------------+----------+-------------+--------------------------------------------------------------------------+----------------------------------------------------------------------------+
+2 rows in set (0.01 sec)
+
+Query OK, 0 rows affected (0.05 sec)
+
+mysql> CALL GetTotalIncidentCount(@incident_total);
+Query OK, 1 row affected (0.01 sec)
+
+mysql> SELECT @incident_total AS total_incidents;
++-----------------+
+| total_incidents |
++-----------------+
+|               3 |
++-----------------+
+1 row in set (0.00 sec)
+
+mysql> SET @new_status='INVESTIGATING';
+Query OK, 0 rows affected (0.00 sec)
+
+mysql> CALL UpdateIncidentStatus('INC-000001',@new_status);
+Query OK, 1 row affected (0.01 sec)
+
+mysql> SELECT @new_status AS updated_status;
++----------------+
+| updated_status |
++----------------+
+| INVESTIGATING  |
++----------------+
+1 row in set (0.00 sec)
+
+mysql> DROP TRIGGER IF EXISTS ValidateLoginEvent;
+Query OK, 0 rows affected, 1 warning (0.01 sec)
+
+mysql> DROP TRIGGER IF EXISTS FlagIPAfterIncident;
+Query OK, 0 rows affected, 1 warning (0.01 sec)
+
+mysql> DROP TRIGGER IF EXISTS UpdateSuspiciousIPAfterIncidentUpdate;
+Query OK, 0 rows affected, 1 warning (0.01 sec)
+
+mysql> DELIMITER //
+mysql> CREATE TRIGGER ValidateLoginEvent
+    -> BEFORE INSERT ON login_events
+    -> FOR EACH ROW
+    -> BEGIN
+    ->     IF NEW.event_type='login_success'
+    ->        AND NEW.classification<>'SUCCESSFUL_LOGIN' THEN
+    ->         SIGNAL SQLSTATE '45000'
+    ->         SET MESSAGE_TEXT='Successful login must use SUCCESSFUL_LOGIN classification';
+    ->     END IF;
+    ->
+    ->     IF NEW.event_type='login_failed'
+    ->        AND NEW.classification='SUCCESSFUL_LOGIN' THEN
+    ->         SIGNAL SQLSTATE '45000'
+    ->         SET MESSAGE_TEXT='Failed login cannot use SUCCESSFUL_LOGIN classification';
+    ->     END IF;
+    -> END //
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> CREATE TRIGGER FlagIPAfterIncident
+    -> AFTER INSERT ON incidents
+    -> FOR EACH ROW
+    -> BEGIN
+    ->     IF NEW.severity IN ('HIGH','CRITICAL') THEN
+    ->         INSERT INTO suspicious_ips
+    ->             (ip_id,risk_level,flag_status,reason)
+    ->         VALUES
+    ->             (NEW.ip_id,NEW.severity,'ACTIVE',
+    ->              CONCAT('Flagged due to incident ',NEW.incident_id,
+    ->                     ' - ',NEW.incident_type))
+    ->         ON DUPLICATE KEY UPDATE
+    ->             risk_level=IF(NEW.severity='CRITICAL','CRITICAL',risk_level),
+    ->             flag_status='ACTIVE',
+    ->             reason=CONCAT(reason,'; Updated by incident ',NEW.incident_id);
+    ->     END IF;
+    -> END //
+Query OK, 0 rows affected (0.02 sec)
+
+mysql> CREATE TRIGGER UpdateSuspiciousIPAfterIncidentUpdate
+    -> AFTER UPDATE ON incidents
+    -> FOR EACH ROW
+    -> BEGIN
+    ->     IF NEW.status='RESOLVED' THEN
+    ->         UPDATE suspicious_ips
+    ->         SET flag_status='REVIEWED'
+    ->         WHERE ip_id=NEW.ip_id;
+    ->     ELSEIF NEW.severity IN ('HIGH','CRITICAL') THEN
+    ->         INSERT INTO suspicious_ips
+    ->             (ip_id,risk_level,flag_status,reason)
+    ->         VALUES
+    ->             (NEW.ip_id,NEW.severity,'ACTIVE',
+    ->              CONCAT('Active incident ',NEW.incident_id))
+    ->         ON DUPLICATE KEY UPDATE
+    ->             risk_level=IF(NEW.severity='CRITICAL','CRITICAL',risk_level),
+    ->             flag_status='ACTIVE',
+    ->             reason=CONCAT(reason,'; Incident updated ',NEW.incident_id);
+    ->     END IF;
+    -> END //
+Query OK, 0 rows affected (0.03 sec)
+
+mysql>
+mysql> DELIMITER ;
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT NOW(),ip_id,'test_user','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='192.0.2.10';
+Query OK, 1 row affected (0.01 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> INSERT INTO incidents
+    -> (incident_id,first_seen,last_seen,ip_id,incident_type,severity,
+    ->  risk_score,status,event_count,description,recommended_action)
+    -> SELECT 'INC-000004',NOW(),NOW(),ip_id,'LOGIN_BURST','HIGH',80,'OPEN',12,
+    ->        'A high-volume login burst was detected.',
+    ->        'Apply rate limiting and inspect authentication activity.'
+    -> FROM ip_addresses WHERE source_ip='203.0.113.45';
+Query OK, 1 row affected (0.02 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> SELECT * FROM suspicious_ips;
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+| suspicious_ip_id | ip_id | risk_level | flag_status | reason                                           | flagged_at          | updated_at          |
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+|                1 |     4 | HIGH       | ACTIVE      | Flagged due to incident INC-000004 - LOGIN_BURST | 2026-11-30 16:07:29 | 2026-11-30 16:07:29 |
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> UPDATE incidents
+    -> SET status='RESOLVED'
+    -> WHERE incident_id='INC-000004';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql> SELECT * FROM suspicious_ips;
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+| suspicious_ip_id | ip_id | risk_level | flag_status | reason                                           | flagged_at          | updated_at          |
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+|                1 |     4 | HIGH       | REVIEWED    | Flagged due to incident INC-000004 - LOGIN_BURST | 2026-11-30 16:07:29 | 2026-11-30 16:08:10 |
++------------------+-------+------------+-------------+--------------------------------------------------+---------------------+---------------------+
+1 row in set (0.00 sec)
+
+mysql> START TRANSACTION;
+Query OK, 0 rows affected (0.00 sec)
+
+mysql> UPDATE incidents
+    -> SET status='INVESTIGATING'
+    -> WHERE incident_id='INC-000001';
+Query OK, 0 rows affected (0.00 sec)
+Rows matched: 1  Changed: 0  Warnings: 0
+
+mysql> commit;
+Query OK, 0 rows affected (0.01 sec)
+
+mysql> SELECT incident_id,status
+    -> FROM incidents
+    -> WHERE incident_id='INC-000001';
++-------------+---------------+
+| incident_id | status        |
++-------------+---------------+
+| INC-000001  | INVESTIGATING |
++-------------+---------------+
+1 row in set (0.00 sec)
+
+mysql> START TRANSACTION;
+Query OK, 0 rows affected (0.00 sec)
+
+mysql>
+mysql> UPDATE incidents
+    -> SET status='RESOLVED'
+    -> WHERE incident_id='INC-000002';
+Query OK, 1 row affected (0.01 sec)
+Rows matched: 1  Changed: 1  Warnings: 0
+
+mysql>
+mysql> ROLLBACK;
+Query OK, 0 rows affected (0.01 sec)
+
+mysql>
+mysql> SELECT incident_id,status
+    -> FROM incidents
+    -> WHERE incident_id='INC-000002';
++-------------+--------+
+| incident_id | status |
++-------------+--------+
+| INC-000002  | OPEN   |
++-------------+--------+
+1 row in set (0.00 sec)
+
+mysql> START TRANSACTION;
+Query OK, 0 rows affected (0.00 sec)
+
+mysql> INSERT INTO login_events
+    -> (event_timestamp,ip_id,username,event_type,reason,classification)
+    -> SELECT NOW(),ip_id,'finance_user','login_failed',
+    ->        'invalid password','FAILED_PASSWORD_ATTEMPT'
+    -> FROM ip_addresses WHERE source_ip='192.0.2.20';
+Query OK, 1 row affected (0.00 sec)
+Records: 1  Duplicates: 0  Warnings: 0
+
+mysql> commit;
+Query OK, 0 rows affected (0.01 sec)
+
+mysql> SELECT COUNT(*) AS total_accounts FROM accounts;
++----------------+
+| total_accounts |
++----------------+
+|              5 |
++----------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_ips FROM ip_addresses;
++-----------+
+| total_ips |
++-----------+
+|         6 |
++-----------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_events FROM login_events;
++--------------+
+| total_events |
++--------------+
+|           11 |
++--------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_incidents FROM incidents;
++-----------------+
+| total_incidents |
++-----------------+
+|               4 |
++-----------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_incident_event_links FROM incident_events;
++----------------------------+
+| total_incident_event_links |
++----------------------------+
+|                         12 |
++----------------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_targeted_usernames FROM incident_targets;
++--------------------------+
+| total_targeted_usernames |
++--------------------------+
+|                       10 |
++--------------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT COUNT(*) AS total_suspicious_ips FROM suspicious_ips;
++----------------------+
+| total_suspicious_ips |
++----------------------+
+|                    2 |
++----------------------+
+1 row in set (0.00 sec)
+
+mysql> SELECT * FROM Incident_Dashboard_View ORDER BY risk_score DESC;
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+---------------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+| incident_id | first_seen          | last_seen           | source_ip     | location                     | incident_type                   | severity | risk_score | status        | event_count | description                                                              | recommended_action                                                                 |
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+---------------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+| INC-000001  | 2026-11-30 09:00:00 | 2026-11-30 09:00:24 | 198.51.100.24 | Unmapped test address        | SUCCESS_AFTER_REPEATED_FAILURES | CRITICAL |         95 | INVESTIGATING |           7 | A successful login occurred after repeated failures from the same IP.    | Review the session, verify the user, and revoke access if compromise is confirmed. |
+| INC-000003  | 2026-11-30 15:52:48 | 2026-11-30 15:52:48 | 192.0.2.88    | Updated test network mapping | BRUTE_FORCE                     | HIGH     |         85 | RESOLVED      |          10 | Repeated password failures detected from one source IP.                  | Temporarily block or rate-limit the source and review authentication logs.         |
+| INC-000004  | 2026-11-30 16:07:29 | 2026-11-30 16:07:29 | 203.0.113.45  | Unmapped test address        | LOGIN_BURST                     | HIGH     |         80 | RESOLVED      |          12 | A high-volume login burst was detected.                                  | Apply rate limiting and inspect authentication activity.                           |
+| INC-000002  | 2026-11-30 09:00:09 | 2026-11-30 09:00:15 | 198.51.100.24 | Unmapped test address        | UNKNOWN_ACCOUNT_ENUMERATION     | HIGH     |         75 | OPEN          |           3 | Multiple attempts used usernames not present in the registered accounts. | Review username discovery attempts and monitor the source IP.                      |
++-------------+---------------------+---------------------+---------------+------------------------------+---------------------------------+----------+------------+---------------+-------------+--------------------------------------------------------------------------+------------------------------------------------------------------------------------+
+4 rows in set (0.00 sec)
+
+mysql>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
